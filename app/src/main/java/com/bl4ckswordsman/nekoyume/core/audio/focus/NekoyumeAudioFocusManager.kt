@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 interface AudioFocusChangeListener {
     fun onFocusGained()
     fun onFocusDucked()
+    fun onFocusLostTransient() {}
     fun onFocusLost()
     fun onBecomingNoisy()
 }
@@ -54,7 +55,10 @@ class NekoyumeAudioFocusManager(
      */
     fun requestAudioFocus(): Boolean {
         registerNoisyReceiver()
-        val am = audioManager ?: return true
+        val am = audioManager ?: run {
+            _focusState.value = AudioFocusState.ACQUIRED
+            return true
+        }
 
         val playbackAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -73,6 +77,8 @@ class NekoyumeAudioFocusManager(
         if (granted) {
             _focusState.value = AudioFocusState.ACQUIRED
             listener?.onFocusGained()
+        } else {
+            _focusState.value = AudioFocusState.LOST
         }
         return granted
     }
@@ -82,9 +88,10 @@ class NekoyumeAudioFocusManager(
      */
     fun abandonAudioFocus() {
         unregisterNoisyReceiver()
-        val am = audioManager ?: return
-
-        focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        val am = audioManager
+        if (am != null) {
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        }
         focusRequest = null
         _focusState.value = AudioFocusState.NONE
     }
@@ -101,7 +108,7 @@ class NekoyumeAudioFocusManager(
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 _focusState.value = AudioFocusState.LOST
-                listener?.onFocusLost()
+                listener?.onFocusLostTransient()
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 _focusState.value = AudioFocusState.LOST
@@ -124,7 +131,7 @@ class NekoyumeAudioFocusManager(
                 context,
                 noisyReceiver,
                 filter,
-                ContextCompat.RECEIVER_EXPORTED
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
             isReceiverRegistered = true
         }
