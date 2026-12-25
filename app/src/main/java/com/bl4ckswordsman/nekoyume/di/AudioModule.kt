@@ -1,13 +1,21 @@
 package com.bl4ckswordsman.nekoyume.di
 
+import android.content.ComponentName
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.media3.session.SessionToken
 import com.bl4ckswordsman.nekoyume.core.audio.AudioLoopEngine
 import com.bl4ckswordsman.nekoyume.core.audio.Media3AudioLoopEngine
+import com.bl4ckswordsman.nekoyume.core.audio.focus.NekoyumeAudioFocusManager
 import com.bl4ckswordsman.nekoyume.core.audio.repository.AssetSoundCatalogRepository
 import com.bl4ckswordsman.nekoyume.core.audio.repository.SoundCatalogRepository
+import com.bl4ckswordsman.nekoyume.core.audio.service.DataStoreMixStatePersistence
+import com.bl4ckswordsman.nekoyume.core.audio.service.MixStatePersistence
+import com.bl4ckswordsman.nekoyume.core.audio.service.NekoyumePlaybackService
+import com.bl4ckswordsman.nekoyume.core.audio.service.PlaybackServiceController
+import com.bl4ckswordsman.nekoyume.core.audio.service.PlaybackServiceControllerImpl
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -36,8 +44,8 @@ object AudioModule {
     @Singleton
     fun provideMixStatePersistence(
         dataStore: DataStore<Preferences>
-    ): com.bl4ckswordsman.nekoyume.core.audio.service.MixStatePersistence {
-        return com.bl4ckswordsman.nekoyume.core.audio.service.DataStoreMixStatePersistence(dataStore)
+    ): MixStatePersistence {
+        return DataStoreMixStatePersistence(dataStore)
     }
 
     @Provides
@@ -52,26 +60,27 @@ object AudioModule {
     @Singleton
     fun provideAudioFocusManager(
         @ApplicationContext context: Context
-    ): com.bl4ckswordsman.nekoyume.core.audio.focus.NekoyumeAudioFocusManager {
-        return com.bl4ckswordsman.nekoyume.core.audio.focus.NekoyumeAudioFocusManager(context = context)
+    ): NekoyumeAudioFocusManager {
+        return NekoyumeAudioFocusManager(context = context)
     }
 
     @Provides
     @Singleton
     fun provideAudioLoopEngine(
-        @ApplicationContext context: Context
+        @ApplicationContext context: Context,
+        focusManager: NekoyumeAudioFocusManager
     ): AudioLoopEngine {
-        return Media3AudioLoopEngine(context)
+        return Media3AudioLoopEngine(context = context, focusManager = focusManager)
     }
 
     @Provides
     @Singleton
     fun provideSessionToken(
         @ApplicationContext context: Context
-    ): androidx.media3.session.SessionToken {
-        return androidx.media3.session.SessionToken(
+    ): SessionToken {
+        return SessionToken(
             context,
-            android.content.ComponentName(context, com.bl4ckswordsman.nekoyume.core.audio.service.NekoyumePlaybackService::class.java)
+            ComponentName(context, NekoyumePlaybackService::class.java)
         )
     }
 
@@ -80,13 +89,15 @@ object AudioModule {
     fun providePlaybackServiceController(
         @ApplicationContext context: Context,
         audioEngine: AudioLoopEngine,
-        mixPersistence: com.bl4ckswordsman.nekoyume.core.audio.service.MixStatePersistence,
-        sessionToken: androidx.media3.session.SessionToken
-    ): com.bl4ckswordsman.nekoyume.core.audio.service.PlaybackServiceController {
-        return com.bl4ckswordsman.nekoyume.core.audio.service.PlaybackServiceControllerImpl(
+        mixPersistence: MixStatePersistence,
+        soundCatalogRepository: SoundCatalogRepository,
+        sessionToken: SessionToken
+    ): PlaybackServiceController {
+        return PlaybackServiceControllerImpl(
             context = context,
             audioEngine = audioEngine,
             mixPersistence = mixPersistence,
+            catalogRepository = soundCatalogRepository,
             sessionToken = sessionToken
         )
     }
