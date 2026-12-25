@@ -8,6 +8,7 @@
   2. Plan (`speckit-plan`) -> Tasks (`speckit-tasks`) -> Analyze (`speckit-analyze`)
   3. Implement (`speckit-implement`) -> Converge (`speckit-converge`)
 - Avoid ad-hoc implementations without corresponding specs or tasks unless explicitly directed by the user.
+- Routine bug fixes, test repairs, dependency updates, and CI/build hygiene tasks may be implemented directly via issue-linked pull requests without creating a new `specs/` feature directory; net-new product features still follow the full Spec Kit workflow.
 
 ## Testing & Quality Gates
 - Verify changes using `./gradlew lintDebug` and `./gradlew testDebugUnitTest`.
