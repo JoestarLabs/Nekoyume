@@ -1,3 +1,39 @@
 <resources>
     <string name="app_name">Nekoyume</string>
+    <string name="mixer_subtitle">Ambient Sound Mixer</string>
+    <string name="mixer_empty_catalog">No sound tracks are available right now.</string>
+    <string name="mixer_catalog_error">Unable to load sound catalog.</string>
+    <string name="mixer_retry">Retry</string>
+    <string name="mixer_paused_status">Paused</string>
+    <string name="mixer_ready_status">Tap a sound or play to begin</string>
+    <plurals name="sounds_playing_status">
+        <item quantity="one">Playing %d sound</item>
+        <item quantity="other">Playing %d sounds</item>
+    </plurals>
+    <plurals name="active_sounds_selected">
+        <item quantity="one">%d sound selected</item>
+        <item quantity="other">%d sounds selected</item>
+    </plurals>
+    <string name="master_volume_label">Master volume</string>
+    <string name="volume_percent">%d%%</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_mute">Mute %1$s</string>
+    <string name="action_unmute">Unmute %1$s</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="sound_card_toggle_cd">Toggle %1$s</string>
+    <string name="sound_slider_cd">Volume for %1$s</string>
+    <string name="track_status_active">Active</string>
+    <string name="track_status_playing">Playing</string>
+    <string name="track_status_loading">Loading</string>
+    <string name="track_status_paused">Paused</string>
+    <string name="track_status_muted">Muted</string>
+    <string name="track_status_error">Error</string>
+    <string name="category_nature">Nature</string>
+    <string name="category_weather">Weather</string>
+    <string name="category_ambience">Ambience</string>
+    <string name="category_noise">Noise</string>
+    <string name="category_sleep">Sleep</string>
+    <string name="notification_permission_denied_message">Notifications are off, so lock screen playback controls won\'t appear.</string>
 </resources>
