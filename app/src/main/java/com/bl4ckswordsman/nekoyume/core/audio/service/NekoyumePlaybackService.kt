@@ -192,7 +192,7 @@ class NekoyumePlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var playerAdapter: MultiStreamPlayerAdapter? = null
-    private var basePlayer: IdleBasePlayer? = null
+    private var basePlayer: androidx.media3.common.Player? = null
 
     private val displayNames = ConcurrentHashMap<String, String>()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
