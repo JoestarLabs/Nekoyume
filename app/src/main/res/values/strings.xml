@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">Nekoyume</string>
-    <string name="mixer_subtitle">Ambient Sound Mixer</string>
     <string name="mixer_empty_catalog">No sound tracks are available right now.</string>
     <string name="mixer_catalog_error">Unable to load sound catalog.</string>
     <string name="mixer_retry">Retry</string>
