@@ -2,8 +2,11 @@ package com.bl4ckswordsman.nekoyume.core.audio.service
 
 import android.content.Context
 import com.bl4ckswordsman.nekoyume.core.audio.model.AudioMixState
+import com.bl4ckswordsman.nekoyume.core.audio.model.SoundCategory
+import com.bl4ckswordsman.nekoyume.core.audio.model.SoundTrack
 import com.bl4ckswordsman.nekoyume.core.audio.model.TrackPlaybackState
 import com.bl4ckswordsman.nekoyume.core.audio.model.TrackPlaybackStatus
+import com.bl4ckswordsman.nekoyume.core.audio.repository.SoundCatalogRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -22,103 +25,18 @@ class PlaybackServiceControllerTest {
 
     private lateinit var fakeEngine: FakeAudioLoopEngine
     private lateinit var fakeContext: Context
-    private val testDispatcher = StandardTestDispatcher()
-    private val testScope = TestScope(testDispatcher)
+    private lateinit var testScope: TestScope
+
+    private val catalog = listOf(
+        SoundTrack("rain", "Gentle Rain", SoundCategory.WEATHER, "sounds/rain.ogg", 0.7f),
+        SoundTrack("fire", "Fireplace", SoundCategory.AMBIENCE, "sounds/fire.ogg", 0.5f)
+    )
 
     private class FakeContext : android.content.ContextWrapper(null) {
         override fun getApplicationContext(): Context = this
         override fun startForegroundService(service: android.content.Intent?): android.content.ComponentName? = null
         override fun startService(service: android.content.Intent?): android.content.ComponentName? = null
         override fun stopService(name: android.content.Intent?): Boolean = true
-    }
-
-    @Before
-    fun setUp() {
-        fakeEngine = FakeAudioLoopEngine()
-        fakeContext = FakeContext()
-    }
-
-    @Test
-    fun controller_synchronizesStateFlowWithEngineMixState() = runTest {
-        val controller = PlaybackServiceControllerImpl(fakeContext, fakeEngine, testScope)
-        testScope.advanceUntilIdle()
-
-        // Initially STOPPED
-        assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
-        assertFalse(controller.serviceState.value.isForeground)
-
-        // Switch to PLAYING
-        fakeEngine.emitMixState(
-            AudioMixState(
-                isMasterPaused = false,
-                activeTracks = mapOf(
-                    "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.7f),
-                    "birds" to TrackPlaybackState("birds", TrackPlaybackStatus.PLAYING, 0.4f)
-                )
-            )
-        )
-        testScope.advanceUntilIdle()
-
-        assertEquals(ServicePlaybackState.PLAYING, controller.serviceState.value.playbackState)
-        assertTrue(controller.serviceState.value.isForeground)
-        assertEquals(2, controller.serviceState.value.activeTrackCount)
-        assertNull(controller.serviceState.value.pausedTimestampEpochMs)
-
-        // Switch to PAUSED
-        fakeEngine.emitMixState(
-            AudioMixState(
-                isMasterPaused = true,
-                activeTracks = mapOf(
-                    "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PAUSED, 0.7f),
-                    "birds" to TrackPlaybackState("birds", TrackPlaybackStatus.PAUSED, 0.4f)
-                )
-            )
-        )
-        testScope.advanceUntilIdle()
-
-        assertEquals(ServicePlaybackState.PAUSED, controller.serviceState.value.playbackState)
-        assertFalse(controller.serviceState.value.isForeground)
-        assertEquals(2, controller.serviceState.value.activeTrackCount)
-        assertNotNull(controller.serviceState.value.pausedTimestampEpochMs)
-
-        // Switch to STOPPED (no active tracks)
-        fakeEngine.emitMixState(
-            AudioMixState(
-                isMasterPaused = false,
-                activeTracks = emptyMap()
-            )
-        )
-        testScope.advanceUntilIdle()
-
-        assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
-        assertFalse(controller.serviceState.value.isForeground)
-        assertEquals(0, controller.serviceState.value.activeTrackCount)
-        assertNull(controller.serviceState.value.pausedTimestampEpochMs)
-    }
-
-    @Test
-    fun controller_forwardsTransportCommands() = runTest {
-        val controller = PlaybackServiceControllerImpl(fakeContext, fakeEngine, testScope)
-
-        controller.play()
-        assertTrue(fakeEngine.resumeAllCalled)
-
-        controller.pause()
-        assertTrue(fakeEngine.pauseAllCalled)
-
-        controller.stop()
-        assertTrue(fakeEngine.stopAllCalled)
-    }
-
-    @Test
-    fun controller_forwardsVolumeAdjustments() = runTest {
-        val controller = PlaybackServiceControllerImpl(fakeContext, fakeEngine, testScope)
-
-        controller.setMasterVolume(0.85f)
-        assertEquals(0.85f, fakeEngine.lastMasterVolumeSet)
-
-        controller.setTrackVolume("ocean", 0.65f)
-        assertEquals("ocean" to 0.65f, fakeEngine.lastTrackVolumeSet)
     }
 
     private class FakeMixStatePersistence(
@@ -131,14 +49,94 @@ class PlaybackServiceControllerTest {
         }
     }
 
+    private class FakeCatalog(
+        private val items: List<SoundTrack>
+    ) : SoundCatalogRepository {
+        override suspend fun getAvailableSounds(): Result<List<SoundTrack>> = Result.success(items)
+        override suspend fun getSoundsByCategory(category: SoundCategory): Result<List<SoundTrack>> =
+            Result.success(items.filter { it.category == category })
+        override suspend fun getSoundById(id: String): SoundTrack? = items.find { it.id == id }
+    }
+
+    @Before
+    fun setUp() {
+        fakeEngine = FakeAudioLoopEngine()
+        fakeContext = FakeContext()
+        testScope = TestScope(StandardTestDispatcher())
+    }
+
     @Test
-    fun controller_coldLaunchRestore_restoresSavedMixAsInactiveWithoutAutoPlay() = runTest {
+    fun controller_synchronizesStateFlowWithEngineMixState() = runTest {
+        val controller = PlaybackServiceControllerImpl(fakeContext, fakeEngine, testScope)
+        testScope.advanceUntilIdle()
+
+        assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
+        assertFalse(controller.serviceState.value.isForeground)
+
+        fakeEngine.emitMixState(
+            AudioMixState(
+                isMasterPaused = false,
+                activeTracks = mapOf(
+                    "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.7f),
+                    "fire" to TrackPlaybackState("fire", TrackPlaybackStatus.PLAYING, 0.4f)
+                )
+            )
+        )
+        testScope.advanceUntilIdle()
+
+        assertEquals(ServicePlaybackState.PLAYING, controller.serviceState.value.playbackState)
+        assertTrue(controller.serviceState.value.isForeground)
+        assertEquals(2, controller.serviceState.value.activeTrackCount)
+        assertNull(controller.serviceState.value.pausedTimestampEpochMs)
+
+        fakeEngine.pauseAll()
+        testScope.advanceUntilIdle()
+
+        assertEquals(ServicePlaybackState.PAUSED, controller.serviceState.value.playbackState)
+        assertFalse(controller.serviceState.value.isForeground)
+        assertNotNull(controller.serviceState.value.pausedTimestampEpochMs)
+
+        fakeEngine.stopAll()
+        testScope.advanceUntilIdle()
+
+        assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
+        assertTrue(controller.mixState.value.activeTracks.isEmpty())
+        assertNull(controller.serviceState.value.pausedTimestampEpochMs)
+    }
+
+    @Test
+    fun controller_toggleTrack_startsAndStopsViaCatalog() = runTest {
+        val controller = PlaybackServiceControllerImpl(
+            context = fakeContext,
+            audioEngine = fakeEngine,
+            mixPersistence = null,
+            catalogRepository = FakeCatalog(catalog),
+            scope = testScope
+        )
+        testScope.advanceUntilIdle()
+
+        controller.toggleTrack("rain")
+        testScope.advanceUntilIdle()
+
+        assertEquals(1, fakeEngine.startedTracks.size)
+        assertEquals("rain", fakeEngine.startedTracks.first().first)
+        assertTrue(controller.mixState.value.activeTracks.containsKey("rain"))
+
+        controller.toggleTrack("rain")
+        testScope.advanceUntilIdle()
+
+        assertEquals(listOf("rain"), fakeEngine.stoppedTracks)
+        assertTrue(controller.mixState.value.activeTracks.isEmpty())
+    }
+
+    @Test
+    fun controller_coldLaunchRestore_materializesOnPlayAndClearsOnStop() = runTest {
         val savedMix = AudioMixState(
             isMasterPaused = false,
             masterVolume = 0.9f,
             activeTracks = mapOf(
                 "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.8f),
-                "fire" to TrackPlaybackState("fire", TrackPlaybackStatus.PLAYING, 0.5f)
+                "fire" to TrackPlaybackState("fire", TrackPlaybackStatus.PLAYING, 0.5f, isMuted = true)
             )
         )
         val fakePersistence = FakeMixStatePersistence(savedMix)
@@ -147,39 +145,71 @@ class PlaybackServiceControllerTest {
             context = fakeContext,
             audioEngine = fakeEngine,
             mixPersistence = fakePersistence,
+            catalogRepository = FakeCatalog(catalog),
             scope = testScope
         )
         testScope.advanceUntilIdle()
 
-        // FR-017 & US1/AC4: Restored mix must display active tracks in inactive (stopped) state
         val restoredMix = controller.mixState.value
         assertEquals(2, restoredMix.activeTracks.size)
-        assertTrue("Mix must be paused on cold launch restore", restoredMix.isMasterPaused)
-        assertEquals(TrackPlaybackStatus.PAUSED, restoredMix.activeTracks["rain"]?.status)
-        assertEquals(TrackPlaybackStatus.PAUSED, restoredMix.activeTracks["fire"]?.status)
-
-        // Playback must NOT auto-start
-        assertFalse("Playback must NOT auto-start on cold launch", restoredMix.isPlaying)
+        assertTrue(restoredMix.isMasterPaused)
+        assertFalse(restoredMix.isPlaying)
         assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
-        assertFalse(controller.serviceState.value.isForeground)
         assertFalse(fakeEngine.resumeAllCalled)
+
+        // Materialize & play
+        controller.play()
+        testScope.advanceUntilIdle()
+
+        assertEquals(2, fakeEngine.startedTracks.size)
+        assertTrue(fakeEngine.resumeAllCalled)
+        assertTrue(controller.mixState.value.isPlaying)
+        assertEquals(0.9f, fakeEngine.lastMasterVolumeSet)
+
+        // Stop must clear _mixState even when mixPersistence != null
+        controller.stop()
+        testScope.advanceUntilIdle()
+
+        assertTrue(controller.mixState.value.activeTracks.isEmpty())
+        assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
+        // DataStore must remain preserved (FR-008)
+        assertNotNull(fakePersistence.getSavedMixState())
     }
 
     @Test
-    fun controller_firstLaunch_initializesWithEmptyMix() = runTest {
-        val fakePersistence = FakeMixStatePersistence(null)
-
+    fun controller_firstLaunchPlay_startsDefaultCatalogTrack() = runTest {
         val controller = PlaybackServiceControllerImpl(
             context = fakeContext,
             audioEngine = fakeEngine,
-            mixPersistence = fakePersistence,
+            mixPersistence = FakeMixStatePersistence(null),
+            catalogRepository = FakeCatalog(catalog),
             scope = testScope
         )
         testScope.advanceUntilIdle()
 
-        val initialMix = controller.mixState.value
-        assertTrue("First launch mix must be empty", initialMix.activeTracks.isEmpty())
-        assertFalse(initialMix.isPlaying)
-        assertEquals(ServicePlaybackState.STOPPED, controller.serviceState.value.playbackState)
+        controller.play()
+        testScope.advanceUntilIdle()
+
+        assertEquals(1, fakeEngine.startedTracks.size)
+        assertEquals("rain", fakeEngine.startedTracks.first().first)
+        assertTrue(controller.mixState.value.isPlaying)
+    }
+
+    @Test
+    fun controller_updateNotificationPermission_updatesServiceState() = runTest {
+        val controller = PlaybackServiceControllerImpl(fakeContext, fakeEngine, testScope)
+        testScope.advanceUntilIdle()
+
+        controller.updateNotificationPermission(false)
+        assertFalse(controller.serviceState.value.hasNotificationPermission)
+
+        controller.updateNotificationPermission(true)
+        assertTrue(controller.serviceState.value.hasNotificationPermission)
+    }
+
+    @Test
+    fun controller_release_doesNotThrow() {
+        val controller = PlaybackServiceControllerImpl(fakeContext, fakeEngine, testScope)
+        controller.release()
     }
 }

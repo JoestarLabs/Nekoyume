@@ -167,6 +167,13 @@ class SoundMixerViewModel @Inject constructor(
         playbackController.stop()
     }
 
+    fun onNotificationPermissionChecked(granted: Boolean) {
+        playbackController.updateNotificationPermission(granted)
+        if (granted) {
+            showPermissionWarning.value = false
+        }
+    }
+
     fun onNotificationPermissionResult(granted: Boolean) {
         playbackController.updateNotificationPermission(granted)
         showPermissionWarning.value = !granted

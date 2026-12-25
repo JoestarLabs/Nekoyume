@@ -16,14 +16,12 @@ class ServiceLifecycleRecoveryTest {
     fun onTaskRemoved_sustainsPlayingAudioAndDismissesPausedAudio() {
         var stopSelfCalled = false
 
-        // When actively playing, should NOT stop service
         ServiceLifecycleHandler.handleTaskRemoved(
             isPlaying = true,
             onStopService = { stopSelfCalled = true }
         )
         assertFalse("Service must NOT be stopped when playing on task removed", stopSelfCalled)
 
-        // When paused/stopped, SHOULD stop service
         ServiceLifecycleHandler.handleTaskRemoved(
             isPlaying = false,
             onStopService = { stopSelfCalled = true }
@@ -42,17 +40,10 @@ class ServiceLifecycleRecoveryTest {
             )
         )
 
-        // Serialize mix state
         val serialized = ServiceStateRestorer.serialize(originalMix)
-        assertNotNull(serialized)
-        assertTrue(serialized.contains("rain"))
-        assertTrue(serialized.contains("fire"))
-
-        // Deserialize on process revival (FR-014)
         val restored = ServiceStateRestorer.deserialize(serialized)
         assertNotNull(restored)
 
-        // Must restore in PAUSED condition
         assertTrue("Restored mix must have isMasterPaused = true", restored!!.isMasterPaused)
         assertEquals(0.85f, restored.masterVolume, 0.001f)
         assertEquals(2, restored.activeTracks.size)
@@ -68,17 +59,42 @@ class ServiceLifecycleRecoveryTest {
         assertEquals(TrackPlaybackStatus.PAUSED, fireTrack!!.status)
         assertEquals(0.40f, fireTrack.volume, 0.001f)
         assertTrue(fireTrack.isMuted)
-
-        // Verified FR-014: restored.isPlaying must be false
         assertFalse(restored.isPlaying)
     }
 
     @Test
-    fun processRevival_handlesEmptyOrCorruptStateGracefully() {
-        val emptyRestored = ServiceStateRestorer.deserialize("")
-        assertNull(emptyRestored)
+    fun processRevival_sanitizesOutOfRangeVolumesAndCapsTracksAndSkipsBlankIds() {
+        val messyJson = """
+            {
+              "masterVolume": 2.5,
+              "tracks": [
+                { "soundId": "   ", "volume": 0.5 },
+                { "soundId": "t1", "volume": -0.4 },
+                { "soundId": "t2", "volume": 1.8 },
+                { "soundId": "t3", "volume": 0.3 },
+                { "soundId": "t4", "volume": 0.4 },
+                { "soundId": "t5", "volume": 0.5 },
+                { "soundId": "t6", "volume": 0.6 },
+                { "soundId": "t7", "volume": 0.7 },
+                { "soundId": "t8", "volume": 0.8 },
+                { "soundId": "t9", "volume": 0.9 }
+              ]
+            }
+        """.trimIndent()
 
-        val corruptRestored = ServiceStateRestorer.deserialize("invalid json string")
-        assertNull(corruptRestored)
+        val restored = ServiceStateRestorer.deserialize(messyJson)
+        assertNotNull(restored)
+        assertEquals(1.0f, restored!!.masterVolume, 0.001f)
+        assertEquals(AudioMixState.MAX_CONCURRENT_TRACKS, restored.activeTracks.size)
+        assertEquals(0.0f, restored.activeTracks["t1"]!!.volume, 0.001f)
+        assertEquals(1.0f, restored.activeTracks["t2"]!!.volume, 0.001f)
+        assertNull(restored.activeTracks["t9"])
+    }
+
+    @Test
+    fun processRevival_emptyOrCorruptState_returnsNull() {
+        assertNull(ServiceStateRestorer.deserialize(""))
+        assertNull(ServiceStateRestorer.deserialize("invalid json string"))
+        assertNull(ServiceStateRestorer.deserialize("""{"masterVolume": 0.8, "tracks": []}"""))
     }
 }

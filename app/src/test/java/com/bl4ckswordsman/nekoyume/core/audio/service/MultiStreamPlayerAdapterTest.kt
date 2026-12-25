@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -22,16 +23,23 @@ class MultiStreamPlayerAdapterTest {
 
     private lateinit var fakeEngine: FakeAudioLoopEngine
     private lateinit var dummyPlayer: Player
-    private val testDispatcher = StandardTestDispatcher()
-    private val testScope = TestScope(testDispatcher)
+    private var delegateAddListenerCalled = false
+    private lateinit var testDispatcher: kotlinx.coroutines.test.TestDispatcher
+    private lateinit var testScope: TestScope
 
     @Before
     fun setUp() {
         fakeEngine = FakeAudioLoopEngine()
+        delegateAddListenerCalled = false
+        testDispatcher = StandardTestDispatcher()
+        testScope = TestScope(testDispatcher)
         dummyPlayer = Proxy.newProxyInstance(
             Player::class.java.classLoader,
             arrayOf(Player::class.java)
         ) { _, method, _ ->
+            if (method.name == "addListener") {
+                delegateAddListenerCalled = true
+            }
             when (method.returnType) {
                 Boolean::class.javaPrimitiveType -> false
                 Int::class.javaPrimitiveType -> 0
@@ -43,24 +51,32 @@ class MultiStreamPlayerAdapterTest {
     }
 
     @Test
-    fun adapter_playCommand_forwardsResumeAll() {
+    fun adapter_transportCommandsAndPlayWhenReady_forwardToEngine() {
         val adapter = MultiStreamPlayerAdapter(dummyPlayer, fakeEngine, testScope)
         adapter.play()
         assertTrue(fakeEngine.resumeAllCalled)
-    }
 
-    @Test
-    fun adapter_pauseCommand_forwardsPauseAll() {
-        val adapter = MultiStreamPlayerAdapter(dummyPlayer, fakeEngine, testScope)
         adapter.pause()
+        assertTrue(fakeEngine.pauseAllCalled)
+
+        adapter.stop()
+        assertTrue(fakeEngine.stopAllCalled)
+
+        fakeEngine.resumeAllCalled = false
+        fakeEngine.pauseAllCalled = false
+        adapter.playWhenReady = true
+        assertTrue(fakeEngine.resumeAllCalled)
+        adapter.playWhenReady = false
         assertTrue(fakeEngine.pauseAllCalled)
     }
 
     @Test
-    fun adapter_stopCommand_forwardsStopAll() {
+    fun adapter_doesNotForwardListenersToIdleDelegatePlayer() {
         val adapter = MultiStreamPlayerAdapter(dummyPlayer, fakeEngine, testScope)
-        adapter.stop()
-        assertTrue(fakeEngine.stopAllCalled)
+        val listener = object : Player.Listener {}
+        adapter.addListener(listener)
+        assertFalse(delegateAddListenerCalled)
+        adapter.removeListener(listener)
     }
 
     @Test
@@ -77,60 +93,54 @@ class MultiStreamPlayerAdapterTest {
     }
 
     @Test
-    fun adapter_mediaMetadata_formatsTrackCount() = runTest {
-        val adapter = MultiStreamPlayerAdapter(dummyPlayer, fakeEngine, testScope)
+    fun adapter_mediaMetadata_usesDisplayNameResolverAndHandlesPausedState() = runTest {
+        val names = mapOf(
+            "rain" to "Gentle Rain",
+            "white_noise" to "Classic White Noise"
+        )
+        val adapter = MultiStreamPlayerAdapter(
+            player = dummyPlayer,
+            audioEngine = fakeEngine,
+            scope = testScope,
+            displayNameResolver = { names[it] ?: MultiStreamPlayerAdapter.defaultDisplayName(it) }
+        )
 
-        // 0 tracks
         val metadataZero = adapter.mediaMetadata
         assertEquals("Nekoyume", metadataZero.title.toString())
         assertEquals("Ready", metadataZero.artist.toString())
+        assertNull(adapter.currentMediaItem)
 
-        // 1 track
-        fakeEngine.emitMixState(
-            AudioMixState(
-                isMasterPaused = false,
-                activeTracks = mapOf(
-                    "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.8f)
-                )
-            )
-        )
-        testScope.advanceUntilIdle()
-
-        val metadataOne = adapter.mediaMetadata
-        assertEquals("Nekoyume Soundscape", metadataOne.title.toString())
-        assertEquals("Rain", metadataOne.displayTitle.toString())
-        assertEquals("Rain", metadataOne.subtitle.toString())
-        assertEquals("1 sound playing", metadataOne.artist.toString())
-
-        // 3 tracks
         fakeEngine.emitMixState(
             AudioMixState(
                 isMasterPaused = false,
                 activeTracks = mapOf(
                     "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.8f),
-                    "wind" to TrackPlaybackState("wind", TrackPlaybackStatus.PLAYING, 0.5f),
-                    "fire" to TrackPlaybackState("fire", TrackPlaybackStatus.PLAYING, 0.6f)
+                    "white_noise" to TrackPlaybackState("white_noise", TrackPlaybackStatus.PLAYING, 0.5f)
                 )
             )
         )
         testScope.advanceUntilIdle()
 
-        val metadataThree = adapter.mediaMetadata
-        assertEquals("Nekoyume Soundscape", metadataThree.title.toString())
-        assertEquals("Rain · Wind · Fire", metadataThree.displayTitle.toString())
-        assertEquals("Rain · Wind · Fire", metadataThree.subtitle.toString())
-        assertEquals("3 sounds playing", metadataThree.artist.toString())
+        val metadataPlaying = adapter.mediaMetadata
+        assertEquals("Nekoyume Soundscape", metadataPlaying.title.toString())
+        assertEquals("Gentle Rain · Classic White Noise", metadataPlaying.displayTitle.toString())
+        assertEquals("2 sounds playing", metadataPlaying.artist.toString())
+        assertEquals(MultiStreamPlayerAdapter.MULTI_STREAM_MEDIA_ID, adapter.currentMediaItem?.mediaId)
 
-        val mediaItem = adapter.currentMediaItem
-        assertNotNull(mediaItem)
-        assertEquals("nekoyume_multi_stream", mediaItem?.mediaId)
+        fakeEngine.pauseAll()
+        testScope.advanceUntilIdle()
+
+        val metadataPaused = adapter.mediaMetadata
+        assertEquals("Gentle Rain · Classic White Noise", metadataPaused.displayTitle.toString())
+        assertEquals("Paused", metadataPaused.artist.toString())
     }
 
     @Test
-    fun adapter_listenerNotifications_onMixStateChange() = runTest {
+    fun adapter_listenerNotifications_firesOnEventsAndPausedToStopped() = runTest {
         val adapter = MultiStreamPlayerAdapter(dummyPlayer, fakeEngine, testScope)
+        val observedStates = mutableListOf<Int>()
         var isPlayingReported: Boolean? = null
-        var playbackStateReported: Int? = null
+        var onEventsCount = 0
 
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -138,7 +148,11 @@ class MultiStreamPlayerAdapterTest {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                playbackStateReported = playbackState
+                observedStates.add(playbackState)
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                onEventsCount++
             }
         }
 
@@ -147,15 +161,21 @@ class MultiStreamPlayerAdapterTest {
         fakeEngine.emitMixState(
             AudioMixState(
                 isMasterPaused = false,
-                activeTracks = mapOf(
-                    "rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.8f)
-                )
+                activeTracks = mapOf("rain" to TrackPlaybackState("rain", TrackPlaybackStatus.PLAYING, 0.8f))
             )
         )
         testScope.advanceUntilIdle()
 
-        assertEquals(true, isPlayingReported)
-        assertEquals(Player.STATE_READY, playbackStateReported)
+        fakeEngine.pauseAll()
+        testScope.advanceUntilIdle()
+
+        fakeEngine.stopAll()
+        testScope.advanceUntilIdle()
+
+        assertEquals(false, isPlayingReported)
+        assertTrue(observedStates.contains(Player.STATE_READY))
+        assertEquals(Player.STATE_IDLE, observedStates.last())
+        assertTrue("onEvents must be dispatched", onEventsCount >= 3)
 
         adapter.removeListener(listener)
     }
