@@ -19,7 +19,7 @@ interface PlaybackServiceController {
     val mixState: StateFlow<AudioMixState>
 
     /**
-     * Starts or resumes playback across all active sound tracks.
+     * Starts or resumes playback across active (or restored/default) sound tracks.
      */
     fun play()
 
@@ -29,14 +29,19 @@ interface PlaybackServiceController {
     fun pause()
 
     /**
-     * Stops playback and demotes foreground service.
+     * Stops playback and demotes foreground service while preserving saved mix state.
      */
     fun stop()
 
     /**
-     * Toggles a specific sound track by ID.
+     * Activates or deactivates a specific sound track by catalog ID.
      */
     fun toggleTrack(trackId: String)
+
+    /**
+     * Mutes or unmutes an individual active sound track without stopping it.
+     */
+    fun setTrackMuted(trackId: String, isMuted: Boolean)
 
     /**
      * Sets volume for an individual sound track [0.0f..1.0f].
@@ -47,4 +52,14 @@ interface PlaybackServiceController {
      * Sets master attenuation volume [0.0f..1.0f].
      */
     fun setMasterVolume(volume: Float)
+
+    /**
+     * Records the current Android notification runtime permission status.
+     */
+    fun updateNotificationPermission(granted: Boolean)
+
+    /**
+     * Releases any bound [androidx.media3.session.MediaController] future and owned coroutine scope.
+     */
+    fun release()
 }
