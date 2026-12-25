@@ -20,7 +20,11 @@ val appVersion = providers.fileContents(
 
 android {
     namespace = "com.bl4ckswordsman.nekoyume"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.bl4ckswordsman.nekoyume"
@@ -36,12 +40,18 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo.include = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
         debug { applicationIdSuffix = ".debug" }
+    }
+    dependenciesInfo {
+        // Disables Google-signed dependency metadata in APKs/Bundles for F-Droid reproducible builds.
+        includeInApk = false
+        includeInBundle = false
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

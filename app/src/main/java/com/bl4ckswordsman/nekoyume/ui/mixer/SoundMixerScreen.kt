@@ -2,15 +2,9 @@ package com.bl4ckswordsman.nekoyume.ui.mixer
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,27 +28,28 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -72,9 +67,7 @@ import com.bl4ckswordsman.nekoyume.core.audio.service.ServicePlaybackState
 import com.bl4ckswordsman.nekoyume.core.audio.service.ServiceState
 import com.bl4ckswordsman.nekoyume.ui.theme.NekoyumeTheme
 import com.bl4ckswordsman.nekoyume.ui.theme.appColors
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 object MixerIcons {
     val Pause: ImageVector = ImageVector.Builder(
@@ -480,12 +473,12 @@ fun SoundTrackCard(
             AnimatedVisibility(visible = track.isActive) {
                 Column(modifier = Modifier.padding(top = 12.dp)) {
                     if (track.isPlaying && !track.isMuted) {
-                        SquigglyPlaybackIndicator(
+                        ExpressivePlaybackIndicator(
+                            volume = track.volume,
                             color = MaterialTheme.colorScheme.appColors.soundWave,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(14.dp)
-                                .padding(bottom = 4.dp)
+                                .padding(bottom = 8.dp)
                         )
                     }
 
@@ -494,10 +487,9 @@ fun SoundTrackCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Slider(
+                        ExpressiveVolumeSlider(
                             value = track.volume,
                             onValueChange = onVolumeChange,
-                            valueRange = 0f..1f,
                             enabled = !track.isMuted,
                             modifier = Modifier
                                 .weight(1f)
@@ -527,47 +519,44 @@ fun SoundTrackCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SquigglyPlaybackIndicator(
+private fun ExpressivePlaybackIndicator(
+    volume: Float,
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "squigglyWave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
+    LinearWavyProgressIndicator(
+        progress = { volume.coerceIn(0.05f, 1f) },
+        color = color,
+        trackColor = color.copy(alpha = 0.2f),
+        modifier = modifier
     )
+}
 
-    Canvas(modifier = modifier) {
-        val path = Path()
-        val midY = size.height / 2f
-        val amplitude = size.height * 0.35f
-        val wavelength = 36.dp.toPx()
-        val step = 4f
-        var x = 0f
-        path.moveTo(0f, midY + sin(phase) * amplitude)
-        while (x <= size.width) {
-            val angle = (x / wavelength) * (2f * PI).toFloat() + phase
-            path.lineTo(x, midY + sin(angle) * amplitude)
-            x += step
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpressiveVolumeSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val sliderState = remember { SliderState(value = value, steps = 0, trackRange = 0f..1f) }
+    LaunchedEffect(value) {
+        if (!sliderState.isDragging && sliderState.value != value) {
+            sliderState.value = value
         }
-        drawPath(
-            path = path,
-            color = color.copy(alpha = 0.85f),
-            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-        )
-        drawLine(
-            color = color.copy(alpha = 0.2f),
-            start = Offset(0f, midY),
-            end = Offset(size.width, midY),
-            strokeWidth = 1.dp.toPx()
-        )
     }
+    Slider(
+        state = sliderState,
+        onValueChange = { updated ->
+            sliderState.value = updated
+            onValueChange(updated)
+        },
+        enabled = enabled,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -609,10 +598,9 @@ private fun MasterControlsBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Slider(
+                ExpressiveVolumeSlider(
                     value = masterVolume,
-                    onValueChange = onMasterVolumeChange,
-                    valueRange = 0f..1f
+                    onValueChange = onMasterVolumeChange
                 )
             }
 
