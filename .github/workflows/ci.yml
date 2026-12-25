@@ -51,8 +51,8 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Run lint, unit tests & build debug APK
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug --continue --stacktrace
+      - name: Run lint, unit tests & build debug/release APKs
+        run: ./gradlew lintDebug testDebugUnitTest assembleDebug assembleRelease --continue --stacktrace
 
       - name: Upload test results
         uses: actions/upload-artifact@v7
