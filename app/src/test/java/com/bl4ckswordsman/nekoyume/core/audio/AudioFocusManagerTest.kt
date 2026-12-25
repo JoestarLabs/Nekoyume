@@ -5,6 +5,7 @@ import com.bl4ckswordsman.nekoyume.core.audio.focus.AudioFocusChangeListener
 import com.bl4ckswordsman.nekoyume.core.audio.focus.NekoyumeAudioFocusManager
 import com.bl4ckswordsman.nekoyume.core.audio.model.AudioFocusState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,6 +14,7 @@ class AudioFocusManagerTest {
     private class TestFocusListener : AudioFocusChangeListener {
         var gainedCalled = false
         var duckedCalled = false
+        var lostTransientCalled = false
         var lostCalled = false
         var noisyCalled = false
 
@@ -22,6 +24,10 @@ class AudioFocusManagerTest {
 
         override fun onFocusDucked() {
             duckedCalled = true
+        }
+
+        override fun onFocusLostTransient() {
+            lostTransientCalled = true
         }
 
         override fun onFocusLost() {
@@ -35,6 +41,7 @@ class AudioFocusManagerTest {
         fun reset() {
             gainedCalled = false
             duckedCalled = false
+            lostTransientCalled = false
             lostCalled = false
             noisyCalled = false
         }
@@ -49,6 +56,18 @@ class AudioFocusManagerTest {
 
         assertEquals(AudioFocusState.DUCKED, manager.focusState.value)
         assertTrue(listener.duckedCalled)
+    }
+
+    @Test
+    fun handleFocusChange_transientLoss_invokesTransientCallbackOnly() {
+        val listener = TestFocusListener()
+        val manager = NekoyumeAudioFocusManager(listener = listener)
+
+        manager.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+
+        assertEquals(AudioFocusState.LOST, manager.focusState.value)
+        assertTrue(listener.lostTransientCalled)
+        assertFalse(listener.lostCalled)
     }
 
     @Test
@@ -74,6 +93,18 @@ class AudioFocusManagerTest {
 
         assertEquals(AudioFocusState.LOST, manager.focusState.value)
         assertTrue(listener.lostCalled)
+        assertFalse(listener.lostTransientCalled)
+    }
+
+    @Test
+    fun requestAndAbandonAudioFocus_withNullAudioManager_updatesFocusState() {
+        val manager = NekoyumeAudioFocusManager(listener = TestFocusListener())
+
+        assertTrue(manager.requestAudioFocus())
+        assertEquals(AudioFocusState.ACQUIRED, manager.focusState.value)
+
+        manager.abandonAudioFocus()
+        assertEquals(AudioFocusState.NONE, manager.focusState.value)
     }
 
     @Test

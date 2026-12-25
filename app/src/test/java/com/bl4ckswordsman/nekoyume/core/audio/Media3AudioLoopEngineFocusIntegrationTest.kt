@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -20,9 +21,11 @@ class Media3AudioLoopEngineFocusIntegrationTest {
     private class VolumeTrackingPlayer : Player by FakePlayerStub() {
         var hardwareVolume: Float = 1.0f
         var isPlayingInternal: Boolean = false
+        val listeners = mutableListOf<Player.Listener>()
 
         override fun play() {
             isPlayingInternal = true
+            listeners.forEach { it.onPlaybackStateChanged(Player.STATE_READY) }
         }
 
         override fun pause() {
@@ -34,6 +37,18 @@ class Media3AudioLoopEngineFocusIntegrationTest {
         }
 
         override fun getVolume(): Float = hardwareVolume
+
+        override fun addListener(listener: Player.Listener) {
+            listeners.add(listener)
+        }
+    }
+
+    @Test
+    fun computeEffectiveVolume_handlesMuteDuckAndNonFinite() {
+        assertEquals(0.0f, computeEffectiveVolume(0.8f, 1.0f, isMuted = true, isDucked = false), 0.001f)
+        assertEquals(0.24f, computeEffectiveVolume(0.8f, 1.0f, isMuted = false, isDucked = true), 0.001f)
+        assertEquals(0.4f, computeEffectiveVolume(0.8f, 0.5f, isMuted = false, isDucked = false), 0.001f)
+        assertEquals(0.0f, computeEffectiveVolume(Float.NaN, 1.0f, isMuted = false, isDucked = false), 0.001f)
     }
 
     @Test
@@ -54,15 +69,12 @@ class Media3AudioLoopEngineFocusIntegrationTest {
         testScheduler.advanceTimeBy(35L)
         assertEquals(1.0f, players["rain"]?.hardwareVolume ?: 0f, 0.01f)
 
-        // Simulate transient focus loss (e.g. navigation prompt or notification)
         engine.onFocusDucked()
         testScheduler.advanceTimeBy(35L)
 
         assertEquals(AudioFocusState.DUCKED, engine.mixState.first().audioFocusState)
-        // 1.0 * 1.0 * 0.3 = 0.3 (70% attenuation)
         assertEquals(0.3f, players["rain"]?.hardwareVolume ?: 0f, 0.01f)
 
-        // Focus regained
         engine.onFocusGained()
         testScheduler.advanceTimeBy(35L)
 
@@ -71,7 +83,34 @@ class Media3AudioLoopEngineFocusIntegrationTest {
     }
 
     @Test
-    fun onFocusLost_pausesAllActiveTracks() = runTest {
+    fun onFocusLostTransient_autoResumesWhenFocusRegained() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val testScope = TestScope(testDispatcher)
+        val players = ConcurrentHashMap<String, VolumeTrackingPlayer>()
+
+        val engine = Media3AudioLoopEngine(
+            scope = testScope,
+            dispatcher = testDispatcher,
+            playerFactory = { soundId, _ ->
+                VolumeTrackingPlayer().also { players[soundId] = it }
+            }
+        )
+
+        engine.startTrack("rain", "sounds/rain.ogg", 1.0f)
+        testScheduler.advanceTimeBy(35L)
+
+        engine.onFocusLostTransient()
+        assertTrue(engine.mixState.first().isMasterPaused)
+        assertFalse(players["rain"]!!.isPlayingInternal)
+
+        engine.onFocusGained()
+        assertFalse(engine.mixState.first().isMasterPaused)
+        assertTrue(players["rain"]!!.isPlayingInternal)
+        assertEquals(TrackPlaybackStatus.PLAYING, engine.mixState.first().activeTracks["rain"]?.status)
+    }
+
+    @Test
+    fun onFocusLost_permanentLossDoesNotAutoResumeOnFocusGained() = runTest {
         val testDispatcher = StandardTestDispatcher(testScheduler)
         val testScope = TestScope(testDispatcher)
         val players = ConcurrentHashMap<String, VolumeTrackingPlayer>()
@@ -88,13 +127,13 @@ class Media3AudioLoopEngineFocusIntegrationTest {
         engine.startTrack("forest", "sounds/forest.ogg", 1.0f)
         testScheduler.advanceTimeBy(35L)
 
-        // Permanent focus loss (e.g. incoming call)
         engine.onFocusLost()
-
         assertEquals(AudioFocusState.LOST, engine.mixState.first().audioFocusState)
         assertTrue(engine.mixState.first().isMasterPaused)
-        assertEquals(TrackPlaybackStatus.PAUSED, engine.mixState.first().activeTracks["rain"]?.status)
-        assertEquals(TrackPlaybackStatus.PAUSED, engine.mixState.first().activeTracks["forest"]?.status)
+
+        engine.onFocusGained()
+        assertTrue(engine.mixState.first().isMasterPaused)
+        assertFalse(players["rain"]!!.isPlayingInternal)
     }
 
     @Test
@@ -114,9 +153,7 @@ class Media3AudioLoopEngineFocusIntegrationTest {
         engine.startTrack("rain", "sounds/rain.ogg", 1.0f)
         testScheduler.advanceTimeBy(35L)
 
-        // Headphone unplugged
         engine.onBecomingNoisy()
-
         assertTrue(engine.mixState.first().isMasterPaused)
         assertEquals(false, players["rain"]?.isPlayingInternal)
     }

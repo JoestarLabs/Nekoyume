@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                             context,
                             Manifest.permission.POST_NOTIFICATIONS
                         ) == PackageManager.PERMISSION_GRANTED
-                        viewModel.onNotificationPermissionResult(granted)
+                        viewModel.onNotificationPermissionChecked(granted)
                     }
                 }
 

@@ -1,6 +1,7 @@
 package com.bl4ckswordsman.nekoyume.core.audio.repository
 
 import com.bl4ckswordsman.nekoyume.core.audio.model.SoundCategory
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -9,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
-import java.io.InputStream
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 class AssetSoundCatalogRepositoryTest {
@@ -45,7 +46,9 @@ class AssetSoundCatalogRepositoryTest {
 
     @Test
     fun getAvailableSounds_parsesManifestCorrectly() = runTest {
-        val repository = AssetSoundCatalogRepository { ByteArrayInputStream(validManifestJson.toByteArray()) }
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream(validManifestJson.toByteArray())
+        }
 
         val result = repository.getAvailableSounds()
 
@@ -64,7 +67,7 @@ class AssetSoundCatalogRepositoryTest {
     @Test
     fun getAvailableSounds_cachesResultsAfterFirstRead() = runTest {
         val openCount = AtomicInteger(0)
-        val repository = AssetSoundCatalogRepository {
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
             openCount.incrementAndGet()
             ByteArrayInputStream(validManifestJson.toByteArray())
         }
@@ -78,14 +81,94 @@ class AssetSoundCatalogRepositoryTest {
     }
 
     @Test
+    fun getAvailableSounds_parsesLowercaseCategoryInTurkishLocale() = runTest {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val json = """
+                {
+                  "version": 1,
+                  "sounds": [
+                    {
+                      "id": "cafe",
+                      "name": "Cafe Ambience",
+                      "category": "ambience",
+                      "assetPath": "sounds/cafe.ogg",
+                      "defaultVolume": 0.5
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+                ByteArrayInputStream(json.toByteArray())
+            }
+
+            val result = repository.getAvailableSounds()
+            assertTrue(result.isSuccess)
+            assertEquals(SoundCategory.AMBIENCE, result.getOrThrow().single().category)
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun getAvailableSounds_invalidVersion_returnsFailure() = runTest {
+        val json = """{ "version": 0, "sounds": [] }"""
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream(json.toByteArray())
+        }
+
+        val result = repository.getAvailableSounds()
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun getAvailableSounds_duplicateIds_returnsFailure() = runTest {
+        val json = """
+            {
+              "version": 1,
+              "sounds": [
+                { "id": "rain", "name": "Rain 1", "category": "WEATHER", "assetPath": "sounds/rain.ogg" },
+                { "id": "rain", "name": "Rain 2", "category": "WEATHER", "assetPath": "sounds/rain2.ogg" }
+              ]
+            }
+        """.trimIndent()
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream(json.toByteArray())
+        }
+
+        val result = repository.getAvailableSounds()
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun getAvailableSounds_outOfRangeVolume_returnsFailure() = runTest {
+        val json = """
+            {
+              "version": 1,
+              "sounds": [
+                { "id": "rain", "name": "Rain", "category": "WEATHER", "assetPath": "sounds/rain.ogg", "defaultVolume": 1.5 }
+              ]
+            }
+        """.trimIndent()
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream(json.toByteArray())
+        }
+
+        assertTrue(repository.getAvailableSounds().isFailure)
+    }
+
+    @Test
     fun getSoundsByCategory_filtersProperly() = runTest {
-        val repository = AssetSoundCatalogRepository { ByteArrayInputStream(validManifestJson.toByteArray()) }
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream(validManifestJson.toByteArray())
+        }
 
         val weatherResult = repository.getSoundsByCategory(SoundCategory.WEATHER)
         assertTrue(weatherResult.isSuccess)
-        val weatherSounds = weatherResult.getOrThrow()
-        assertEquals(1, weatherSounds.size)
-        assertEquals("rain", weatherSounds.first().id)
+        assertEquals("rain", weatherResult.getOrThrow().single().id)
 
         val sleepResult = repository.getSoundsByCategory(SoundCategory.SLEEP)
         assertTrue(sleepResult.isSuccess)
@@ -94,31 +177,33 @@ class AssetSoundCatalogRepositoryTest {
 
     @Test
     fun getSoundById_returnsCorrectTrackOrNull() = runTest {
-        val repository = AssetSoundCatalogRepository { ByteArrayInputStream(validManifestJson.toByteArray()) }
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream(validManifestJson.toByteArray())
+        }
 
         val forest = repository.getSoundById("forest")
         assertNotNull(forest)
         assertEquals("Deep Forest", forest?.name)
-
-        val missing = repository.getSoundById("ocean_waves")
-        assertNull(missing)
+        assertNull(repository.getSoundById("ocean_waves"))
     }
 
     @Test
     fun getAvailableSounds_missingFile_returnsFailure() = runTest {
-        val repository = AssetSoundCatalogRepository { throw FileNotFoundException("sounds.json not found") }
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            throw FileNotFoundException("sounds.json not found")
+        }
 
         val result = repository.getAvailableSounds()
-        assertTrue("Should return failure when asset is missing", result.isFailure)
+        assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is FileNotFoundException)
     }
 
     @Test
     fun getAvailableSounds_malformedJson_returnsFailure() = runTest {
-        val malformedJson = "{ invalid json content"
-        val repository = AssetSoundCatalogRepository { ByteArrayInputStream(malformedJson.toByteArray()) }
+        val repository = AssetSoundCatalogRepository(StandardTestDispatcher(testScheduler)) {
+            ByteArrayInputStream("{ invalid json content".toByteArray())
+        }
 
-        val result = repository.getAvailableSounds()
-        assertTrue("Should return failure on malformed JSON", result.isFailure)
+        assertTrue(repository.getAvailableSounds().isFailure)
     }
 }
