@@ -3,11 +3,14 @@ package com.bl4ckswordsman.nekoyume.core.audio.service
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.bl4ckswordsman.nekoyume.core.audio.model.AudioMixState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,14 +29,22 @@ interface MixStatePersistence {
 }
 
 /**
- * DataStore implementation of [MixStatePersistence].
+ * DataStore implementation of [MixStatePersistence] with [IOException] recovery.
  */
 @Singleton
 class DataStoreMixStatePersistence @Inject constructor(
     private val dataStore: DataStore<Preferences>
 ) : MixStatePersistence {
 
-    override val savedMixState: Flow<AudioMixState?> = dataStore.data.map { preferences ->
+    private val safePreferences: Flow<Preferences> = dataStore.data.catch { error ->
+        if (error is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw error
+        }
+    }
+
+    override val savedMixState: Flow<AudioMixState?> = safePreferences.map { preferences ->
         val serialized = preferences[MixStatePersistence.KEY_SAVED_MIX]
         ServiceStateRestorer.deserialize(serialized)
     }
@@ -48,7 +59,7 @@ class DataStoreMixStatePersistence @Inject constructor(
     }
 
     override suspend fun getSavedMixState(): AudioMixState? {
-        val preferences = dataStore.data.first()
+        val preferences = safePreferences.first()
         val serialized = preferences[MixStatePersistence.KEY_SAVED_MIX]
         return ServiceStateRestorer.deserialize(serialized)
     }

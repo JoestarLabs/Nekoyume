@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /**
  * Handles serialization and restoration of active mix state across low-memory killer process revival (FR-014).
- * Restores mix configurations strictly in a PAUSED state with notification ready.
+ * Restores mix configurations strictly in a PAUSED state with defensive bounds sanitization.
  */
 object ServiceStateRestorer {
 
@@ -33,19 +33,24 @@ object ServiceStateRestorer {
 
     /**
      * Deserializes a saved JSON string into an [AudioMixState] restored strictly in a PAUSED condition.
+     *
+     * Sanitizes non-finite or out-of-range volumes, skips blank IDs, caps entries at
+     * [AudioMixState.MAX_CONCURRENT_TRACKS], and returns `null` when no valid tracks remain.
      */
     fun deserialize(json: String?): AudioMixState? {
         if (json.isNullOrBlank()) return null
         return try {
             val root = JSONObject(json)
-            val masterVolume = root.optDouble("masterVolume", 1.0).toFloat()
+            val masterVolume = sanitizeVolume(root.optDouble("masterVolume", 1.0))
             val tracksArray = root.optJSONArray("tracks") ?: return null
 
-            val activeTracks = mutableMapOf<String, TrackPlaybackState>()
+            val activeTracks = linkedMapOf<String, TrackPlaybackState>()
             for (i in 0 until tracksArray.length()) {
-                val trackObj = tracksArray.getJSONObject(i)
-                val soundId = trackObj.getString("soundId")
-                val volume = trackObj.optDouble("volume", 1.0).toFloat()
+                if (activeTracks.size >= AudioMixState.MAX_CONCURRENT_TRACKS) break
+                val trackObj = tracksArray.optJSONObject(i) ?: continue
+                val soundId = trackObj.optString("soundId", "").trim()
+                if (soundId.isBlank()) continue
+                val volume = sanitizeVolume(trackObj.optDouble("volume", 1.0))
                 val isMuted = trackObj.optBoolean("isMuted", false)
 
                 // In accordance with FR-014: restore in PAUSED condition
@@ -57,6 +62,10 @@ object ServiceStateRestorer {
                 )
             }
 
+            if (activeTracks.isEmpty()) {
+                return null
+            }
+
             AudioMixState(
                 isMasterPaused = true,
                 masterVolume = masterVolume,
@@ -65,5 +74,9 @@ object ServiceStateRestorer {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun sanitizeVolume(raw: Double): Float {
+        return if (raw.isFinite()) raw.toFloat().coerceIn(0.0f, 1.0f) else 1.0f
     }
 }
